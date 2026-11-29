@@ -47,10 +47,48 @@ jobs:
           cmake --build build --config Release -j4
       - name: Run Unit Tests
         run: ctest --test-dir build --output-on-failure -V
-      - name: Package macOS App
+      - name: Import Developer ID certificate into a temporary keychain
+        uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - name: Sign macOS app
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
-          cd build
-          zip -r BiliMessenger-macOS.zip BiliMessenger.app
+          if [[ "$APPLE_SIGNING_IDENTITY" != "Developer ID Application: "* ]]; then
+            echo "::error::APPLE_SIGNING_IDENTITY must name a Developer ID Application certificate"
+            exit 1
+          fi
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" build/BiliMessenger.app
+      - name: Notarize and package macOS app
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          app=build/BiliMessenger.app
+          submission="$RUNNER_TEMP/BiliMessenger-notary.zip"
+          ditto -c -k --keepParent "$app" "$submission"
+          xcrun notarytool submit "$submission" --apple-id "${APPLE_ID:?Missing APPLE_ID}" \
+            --password "${APPLE_PASSWORD:?Missing APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}" \
+            --wait --output-format json |
+            jq -e 'if .status == "Accepted" then .id else error("Notarization \(.id): \(.status)") end'
+
+          # ZIP files cannot be stapled. Ship a fresh archive of the stapled app.
+          xcrun stapler staple "$app"
+          ditto -c -k --keepParent "$app" build/BiliMessenger-macOS.zip
+      - name: Verify app from the release ZIP
+        shell: bash
+        run: |
+          unpacked=$(mktemp -d "$RUNNER_TEMP/bilimessenger-verify.XXXXXX")
+          ditto -x -k build/BiliMessenger-macOS.zip "$unpacked"
+          app="$unpacked/BiliMessenger.app"
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: BiliMessenger-macOS
