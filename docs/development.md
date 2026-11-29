@@ -109,6 +109,8 @@ Linux 使用 GCC 时可直接执行 `sh tests/coverage.sh`；Clang 需将 `GCOV`
 | Windows x64 | `BiliMessenger-Windows-x64.exe` | 免安装单文件 |
 | Windows x64 | `BiliMessenger-Windows-x64-Setup.exe` | 当前用户安装程序，无需管理员权限，支持快捷方式和卸载 |
 
+macOS 发布构建需要本仓库有权读取组织 Actions Secrets：`APPLE_CERTIFICATE`（Base64 编码的 `.p12` 证书和私钥）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`（完整的 `Developer ID Application: …` 证书名称），以及用于公证的 `APPLE_ID`、`APPLE_PASSWORD`（App 专用密码）、`APPLE_TEAM_ID`。工作流为 `.app` 签名，提交 ZIP 给 Apple 公证，通过后将票据装订到 `.app` 并重新打包。上传前会解压最终 ZIP，验证签名、票据和 Gatekeeper 评估结果；失败不会回退到未签名包。本地开发和 PR 检查不需要这些凭据。
+
 在 tag 上运行时，工作流等两个平台均构建、测试成功后，将这三个文件上传到同一份 GitHub Release 草稿，不会自动公开。维护者在 Releases 页面核对附件、填写发布说明后，手动点击 **Publish release**。已公开的版本不会被重跑覆盖。在分支上手动触发只生成 Actions artifacts，不创建 Release。Linux 不在当前发布工作流中。
 
 发布 tag 使用 SemVer 格式（可带 `v` 前缀），例如 `v2.0.1`。带预发布后缀的 tag（如 `v2.1.0-beta.1`、`v2.1.0-rc.1`）会自动标记为 GitHub prerelease；`+` 后的构建元数据不影响该判断。两个平台共用同一判断结果。客户端通过 GitHub `/releases/latest` 获取正式版，并与 CMake 提供的 `BM_VERSION` 做语义化版本比较；不会提示升级到更低或相同版本，构建元数据不参与版本优先级比较。
