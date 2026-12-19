@@ -423,39 +423,55 @@ static void open_import_file_dialog(bm_app *app) {
     }
 }
 
+static void render_guard_user(cui_ctx *ui, bm_app *app, bm_guard *g, cui_size width) {
+    cui_row(ui, .width = width, .gap = 12, .pad_right = 12, .align = CUI_ALIGN_CENTER) {
+        if (cui_checkbox(ui, "##sel", &g->selected)) {
+            int oidx = bm_guard_list_find_uid(&app->store.original_guards, g->uid);
+            if (oidx >= 0) app->store.original_guards.items[oidx].selected = g->selected;
+        }
+
+        cui_texture ftex = bm_image_get(ui, g->face, NULL, NULL);
+        cui_avatar(ui, g->username[0] ? g->username : "U", .size = 36, .image = ftex);
+
+        cui_column(ui, .width = CUI_FILL) {
+            cui_row(ui, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                cui_text(ui, g->username, .font = CUI_FONT_MEDIUM, .size = 14, .nowrap = true);
+                bm_guard_badge(ui, g);
+            }
+            cui_row(ui, .height = CUI_PX(24), .align = CUI_ALIGN_CENTER) {
+                char uid_txt[48], uid_raw[32];
+                snprintf(uid_raw, sizeof uid_raw, "%llu", (unsigned long long)g->uid);
+                snprintf(uid_txt, sizeof uid_txt, "UID %s", uid_raw);
+                cui_text(ui, uid_txt, .size = cui_theme_get(ui)->text_sm, .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
+                cui_copy_button(ui, "copy_uid", uid_raw);
+            }
+        }
+    }
+}
+
 void bm_page_guard_list(cui_ctx *ui, bm_app *app) {
     if (!app->store.room_id[0]) {
         bm_render_setting_alert(ui, app);
         return;
     }
 
-    /* Top Header & Filter Bar */
+    /* Roster actions */
     cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10, .wrap = true) {
-        cui_row(ui, .gap = 8, .align = CUI_ALIGN_CENTER) {
-            cui_heading(ui, "目标列表工作台", 3);
-            if (app->guard_loading) cui_spinner(ui, 18);
-        }
-
-        char total_str[48], t1_str[48], t2_str[48], t3_str[48];
+        cui_heading(ui, "目标列表工作台", 3);
+        char total_str[48];
         snprintf(total_str, sizeof total_str, "全部 %d", app->stats.total);
-        snprintf(t1_str, sizeof t1_str, "总督 %d", app->stats.type1);
-        snprintf(t2_str, sizeof t2_str, "提督 %d", app->stats.type2);
-        snprintf(t3_str, sizeof t3_str, "舰长 %d", app->stats.type3);
-
         cui_badge(ui, total_str, .tone = CUI_TONE_NEUTRAL);
-        if (bm_guard_filter_chip(ui, "flt_guard_1", 1, t1_str, &app->filters.type1)) {
-            bm_refresh_guard_stats_and_filters(app, true);
-        }
-        if (bm_guard_filter_chip(ui, "flt_guard_2", 2, t2_str, &app->filters.type2)) {
-            bm_refresh_guard_stats_and_filters(app, true);
-        }
-        if (bm_guard_filter_chip(ui, "flt_guard_3", 3, t3_str, &app->filters.type3)) {
-            bm_refresh_guard_stats_and_filters(app, true);
-        }
-
+        if (app->guard_loading) cui_spinner(ui, 18);
         cui_spacer(ui);
 
-        /* Quick actions right on top header */
+        cui_menu(ui, "导出名单", .icon = CUI_ICON_SHARE_2, .variant = CUI_BUTTON_GHOST) {
+            if (cui_menu_item(ui, "导出为 TXT 文件", .icon = CUI_ICON_FILE_TEXT)) {
+                export_txt_action(app);
+            }
+            if (cui_menu_item(ui, "导出为 CSV 表格", .icon = CUI_ICON_FILE)) {
+                export_csv_action(app);
+            }
+        }
         if (cui_button(ui, "今日实时", .icon = CUI_ICON_ZAP, .size = CUI_SIZE_MD,
                        .variant = CUI_BUTTON_SECONDARY,
                        .tooltip = "快速拉取今日实时去重舰长快照", .loading = app->guard_loading)) {
@@ -472,94 +488,104 @@ void bm_page_guard_list(cui_ctx *ui, bm_app *app) {
         }
     }
 
-    /* Main Full-Width Guard List Table Card */
-    cui_card(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 0, .gap = 0) {
-        /* Build filtered view index mapping */
-        int total_guards = app->store.guards.count;
-        int *vis_indices = NULL;
-        int vis_count = 0;
-        if (total_guards > 0) {
-            vis_indices = (int *)malloc((size_t)total_guards * sizeof(int));
-            if (vis_indices) {
-                for (int i = 0; i < total_guards; i++) {
-                    if (guard_matches_search(&app->store.guards.items[i], app->guard_search)) {
-                        vis_indices[vis_count++] = i;
-                    }
-                }
+    cui_card(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 16, .gap = 12) {
+        cui_row(ui, .width = CUI_FILL, .gap = 8, .wrap = true, .align = CUI_ALIGN_CENTER) {
+            char t1_str[48], t2_str[48], t3_str[48];
+            snprintf(t1_str, sizeof t1_str, "总督 %d", app->stats.type1);
+            snprintf(t2_str, sizeof t2_str, "提督 %d", app->stats.type2);
+            snprintf(t3_str, sizeof t3_str, "舰长 %d", app->stats.type3);
+            if (bm_guard_filter_chip(ui, "flt_guard_1", 1, t1_str, &app->filters.type1)) {
+                bm_refresh_guard_stats_and_filters(app, true);
             }
-        }
-
-        int sel_count = count_selected_guards(&app->store.guards);
-
-        /* Batch Action & Search Toolbar inside Card */
-        cui_row(ui, .width = CUI_FILL, .pad_x = 16, .pad_y = 10, .gap = 8, .wrap = true,
-                .align = CUI_ALIGN_CENTER, .bg = CUI_COLOR_SURFACE_MUTED) {
-            if (cui_button(ui, sel_count > 0 && sel_count >= vis_count ? "取消全选" : "全选当前",
-                           .icon = CUI_ICON_SQUARE_CHECK, .size = CUI_SIZE_MD, .variant = CUI_BUTTON_SECONDARY,
-                           .disabled = vis_count == 0)) {
-                bool target_state = !(sel_count > 0 && sel_count >= vis_count);
-                for (int k = 0; k < vis_count; k++) {
-                    bm_guard *g = &app->store.guards.items[vis_indices[k]];
-                    g->selected = target_state;
-                    int oidx = bm_guard_list_find_uid(&app->store.original_guards, g->uid);
-                    if (oidx >= 0) app->store.original_guards.items[oidx].selected = target_state;
-                }
+            if (bm_guard_filter_chip(ui, "flt_guard_2", 2, t2_str, &app->filters.type2)) {
+                bm_refresh_guard_stats_and_filters(app, true);
+            }
+            if (bm_guard_filter_chip(ui, "flt_guard_3", 3, t3_str, &app->filters.type3)) {
+                bm_refresh_guard_stats_and_filters(app, true);
             }
 
             cui_spacer(ui);
-
             cui_search(ui, "guard_search_input", app->guard_search, sizeof app->guard_search,
-                       .placeholder = "搜索昵称 / UID / 头衔...", .width = CUI_PX(220), .size = CUI_SIZE_MD);
-
-            cui_gap(ui, 4);
+                       .placeholder = "昵称、UID 或头衔", .width = CUI_PX(220), .size = CUI_SIZE_MD);
 
             if (cui_button(ui, "一键去重", .icon = CUI_ICON_FILTER, .size = CUI_SIZE_MD,
                            .variant = CUI_BUTTON_SECONDARY,
-                           .tooltip = "按 UID 去重并保留最高大航海等级", .disabled = total_guards <= 1)) {
+                           .tooltip = "按 UID 去重并保留最高大航海等级", .disabled = app->store.guards.count <= 1)) {
                 int removed = bm_guard_deduplicate(&app->store.original_guards);
                 bm_refresh_guard_stats_and_filters(app, true);
                 char msg[64];
                 snprintf(msg, sizeof msg, "去重完成，移除了 %d 条重复记录", removed);
                 bm_toast_push(app, msg, NULL, CUI_TONE_SUCCESS);
             }
+        }
 
-            cui_menu(ui, "导出名单", .icon = CUI_ICON_SHARE_2, .variant = CUI_BUTTON_SECONDARY) {
-                if (cui_menu_item(ui, "导出为 TXT 文件", .icon = CUI_ICON_FILE_TEXT)) {
-                    export_txt_action(app);
-                }
-                if (cui_menu_item(ui, "导出为 CSV 表格", .icon = CUI_ICON_FILE)) {
-                    export_csv_action(app);
-                }
-            }
-
-            char del_btn_lbl[64];
-            snprintf(del_btn_lbl, sizeof del_btn_lbl, "删除选中 (%d)###del_sel_guards", sel_count);
-            if (cui_button(ui, del_btn_lbl, .icon = CUI_ICON_TRASH_2, .size = CUI_SIZE_MD,
-                           .variant = CUI_BUTTON_SECONDARY, .disabled = sel_count == 0)) {
-                delete_selected_guards(app);
-            }
-
-            if (total_guards > 0) {
-                if (cui_confirm_button(ui, "清空列表", .confirm_label = "再次点击确认清空",
-                                       .icon = CUI_ICON_CIRCLE_X, .size = CUI_SIZE_MD,
-                                       .variant = CUI_BUTTON_SECONDARY)) {
-                    bm_guard_list_clear(&app->store.original_guards);
-                    bm_refresh_guard_stats_and_filters(app, true);
-                    bm_toast_push(app, "已清空目标列表", NULL, CUI_TONE_INFO);
+        /* Build filtered view index mapping */
+        int total_guards = app->store.guards.count;
+        int *vis_indices = NULL;
+        int vis_count = 0;
+        bool show_time = false;
+        if (total_guards > 0) {
+            vis_indices = (int *)malloc((size_t)total_guards * sizeof(int));
+            if (vis_indices) {
+                for (int i = 0; i < total_guards; i++) {
+                    const bm_guard *g = &app->store.guards.items[i];
+                    if (guard_matches_search(g, app->guard_search)) {
+                        vis_indices[vis_count++] = i;
+                        if (g->time[0]) show_time = true;
+                    }
                 }
             }
         }
-        cui_row(ui, .width = CUI_FILL, .pad_x = 16, .pad_bottom = 10) {
-            char status_lbl[128];
-            if (app->guard_search[0]) {
-                snprintf(status_lbl, sizeof status_lbl, "筛选出 %d / %d 人 · 已选 %d 人", vis_count, total_guards, sel_count);
-            } else {
-                snprintf(status_lbl, sizeof status_lbl, "展示 %d 人 · 已选 %d 人", vis_count, sel_count);
-            }
-            cui_muted(ui, status_lbl);
-        }
 
-        cui_separator(ui);
+        int sel_count = count_selected_guards(&app->store.guards);
+        const cui_size user_width = show_time ? CUI_PCT(44) : CUI_FILL;
+        const float row_height = 68;
+
+        /* Align the time column without fixing the width of the action buttons. */
+        cui_row(ui, .width = CUI_FILL, .pad_x = 12, .pad_y = 6, .gap = 8, .radius = 8,
+                .align = CUI_ALIGN_CENTER, .bg = CUI_COLOR_SURFACE_MUTED) {
+            cui_row(ui, .width = user_width, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                bool all_selected = sel_count > 0 && sel_count >= vis_count;
+                if (cui_button(ui, all_selected ? "取消全选" : "全选当前", .icon = CUI_ICON_SQUARE_CHECK,
+                               .size = CUI_SIZE_SM, .variant = CUI_BUTTON_GHOST, .disabled = vis_count == 0)) {
+                    for (int k = 0; k < vis_count; k++) {
+                        bm_guard *g = &app->store.guards.items[vis_indices[k]];
+                        g->selected = !all_selected;
+                        int oidx = bm_guard_list_find_uid(&app->store.original_guards, g->uid);
+                        if (oidx >= 0) app->store.original_guards.items[oidx].selected = g->selected;
+                    }
+                }
+
+                char status_lbl[128];
+                if (app->guard_search[0]) {
+                    snprintf(status_lbl, sizeof status_lbl, "筛选出 %d / %d 人 · 已选 %d 人", vis_count, total_guards, sel_count);
+                } else {
+                    snprintf(status_lbl, sizeof status_lbl, "展示 %d 人 · 已选 %d 人", vis_count, sel_count);
+                }
+                cui_text(ui, status_lbl, .width = CUI_FILL, .size = cui_theme_get(ui)->text_sm,
+                         .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
+            }
+            if (show_time) {
+                cui_text(ui, "上舰时间", .width = CUI_FILL, .size = cui_theme_get(ui)->text_sm,
+                         .color = CUI_COLOR_TEXT_SECONDARY, .nowrap = true);
+            }
+
+            if (sel_count > 0) {
+                char del_btn_lbl[64];
+                snprintf(del_btn_lbl, sizeof del_btn_lbl, "删除选中 (%d)###del_sel_guards", sel_count);
+                if (cui_button(ui, del_btn_lbl, .icon = CUI_ICON_TRASH_2, .size = CUI_SIZE_SM,
+                               .variant = CUI_BUTTON_GHOST, .color = CUI_COLOR_DANGER)) {
+                    delete_selected_guards(app);
+                }
+            }
+            if (total_guards > 0 && cui_confirm_button(ui, "清空列表", .confirm_label = "确认清空",
+                                                      .icon = CUI_ICON_CIRCLE_X, .size = CUI_SIZE_SM,
+                                                      .variant = CUI_BUTTON_GHOST)) {
+                bm_guard_list_clear(&app->store.original_guards);
+                bm_refresh_guard_stats_and_filters(app, true);
+                bm_toast_push(app, "已清空目标列表", NULL, CUI_TONE_INFO);
+            }
+        }
 
         /* Virtual List Body */
         if (vis_count == 0) {
@@ -580,38 +606,17 @@ void bm_page_guard_list(cui_ctx *ui, bm_app *app) {
         } else {
             int first = 0, last = 0;
             uint64_t single_remove_uid = 0;
-            cui_virtual_list(ui, "guards_vlist", vis_count, 54.0f, CUI_FILL, &first, &last) {
+            cui_virtual_list(ui, "guards_vlist", vis_count, row_height, CUI_FILL, &first, &last) {
                 for (int vi = first; vi < last; vi++) {
                     int real_idx = vis_indices[vi];
                     bm_guard *g = &app->store.guards.items[real_idx];
                     cui_push_id_int(ui, vi);
-                    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(54.0f), .pad_x = 16, .gap = 10, .align = CUI_ALIGN_CENTER) {
-                        if (cui_checkbox(ui, "##sel", &g->selected)) {
-                            int oidx = bm_guard_list_find_uid(&app->store.original_guards, g->uid);
-                            if (oidx >= 0) {
-                                app->store.original_guards.items[oidx].selected = g->selected;
-                            }
+                    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(row_height), .pad_x = 12, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                        render_guard_user(ui, app, g, user_width);
+                        if (show_time) {
+                            cui_text(ui, g->time, .width = CUI_FILL, .size = 13, .tabular = true,
+                                     .color = CUI_COLOR_TEXT_SECONDARY, .nowrap = true);
                         }
-
-                        cui_texture ftex = bm_image_get(ui, g->face, NULL, NULL);
-                        cui_avatar(ui, g->username[0] ? g->username : "U", .size = 36, .image = ftex);
-
-                        char uid_txt[48], uid_raw[32];
-                        snprintf(uid_raw, sizeof uid_raw, "%llu", (unsigned long long)g->uid);
-                        snprintf(uid_txt, sizeof uid_txt, "UID %s", uid_raw);
-
-                        cui_column(ui, .gap = 2, .width = CUI_FILL) {
-                            cui_row(ui, .gap = 6, .align = CUI_ALIGN_CENTER) {
-                                bm_guard_badge(ui, g);
-                                cui_text(ui, g->username, .font = CUI_FONT_MEDIUM, .size = 14, .nowrap = true);
-                                if (g->custom_title[0]) {
-                                    cui_badge(ui, g->custom_title, .tone = CUI_TONE_NEUTRAL);
-                                }
-                            }
-                            cui_muted(ui, uid_txt);
-                        }
-
-                        cui_copy_button(ui, "copy_uid", uid_raw);
 
                         if (cui_button(ui, "空间", .icon = CUI_ICON_EXTERNAL_LINK, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
                             char url[256];
