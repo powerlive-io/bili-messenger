@@ -73,8 +73,8 @@ static bool offline_http(const bm_http_req *req, bm_http_resp *resp, void *unuse
     } else if (strstr(url, "/giftStream/getReceivedGiftStream")) {
         assert(strstr(req->cookie, "DedeUserID=42"));
         body = "{\"code\":0,\"data\":{\"ready\":1,\"total_page\":1,\"list\":["
-               "{\"uid\":\"77\",\"uname\":\"Guest\",\"goods_id\":900,\"name\":\"other\"},"
-               "{\"uid\":77,\"uname\":\"Guest\",\"goods_id\":5},"
+               "{\"uid\":\"77\",\"uname\":\"Guest\",\"goods_id\":900,\"name\":\"other\",\"time\":\"2023-11-10 12:30:00\"},"
+               "{\"uid\":77,\"uname\":\"Guest\",\"goods_id\":5,\"time\":\"2023-11-12 20:15:30\"},"
                "{\"uid\":81,\"uname\":\"Carol\",\"goods_id\":6}]}}";
     } else if (!strcmp(url, COVER_URL)) {
         assert(bm_read_file("cover.png", &resp->data, &resp->size));
@@ -131,12 +131,18 @@ static void frame(void) {
     drain_jobs();
 }
 
-static cui_rect text_rect(const char *label) {
+static const cui_node *find_text(const char *label) {
     for (int i = 0; i < ui->node_count; i++) {
         const cui_node *n = &ui->nodes[i];
         if (n->text && n->text_len == (int)strlen(label) && !memcmp(n->text, label, n->text_len))
-            return n->rect;
+            return n;
     }
+    return NULL;
+}
+
+static cui_rect text_rect(const char *label) {
+    const cui_node *n = find_text(label);
+    if (n) return n->rect;
     fprintf(stderr, "Page %d: expected to see '%s'\n", app.page, label);
     abort();
 }
@@ -222,6 +228,7 @@ static void test_room_and_roster(void) {
     assert(!app.guard_loading && !app.import_guard_dialog && app.store.guards.count == 1);
     assert(app.store.guards.items[0].uid == 81 && app.stats.type2 == 1);
     text_rect("Carol");
+    assert(!find_text("上舰时间"));
 }
 
 static void add_target(const char *keyword, const char *title, bool by_name) {
@@ -265,14 +272,30 @@ static void test_edit_roster(void) {
     click("上舰流水");
     click("开始拉取区间上舰流水");
     assert(app.store.original_guards.count == 3 && app.stats.type3 == 1);
+
+    /* At minimum window width, repeated purchases line up between UID and actions. */
+    cui_set_viewport(ui, 1024, 640, 1);
+    frame();
+    const cui_node *first = find_text("2023-11-10 12:30:00");
+    assert(first && first->rect.w >= first->pref_w);
+    assert(first->rect.x == text_rect("上舰时间").x);
+    assert(first->rect.x == text_rect("2023-11-12 20:15:30").x);
+    cui_rect uid = text_rect("UID 77");
+    assert(uid.x + uid.w < first->rect.x);
+    assert(first->rect.x + first->rect.w <= text_rect("空间").x);
+    text_rect("UID 81");
     click("一键去重");
     assert(app.store.original_guards.count == 2 && app.stats.type1 == 1 && app.stats.type3 == 0);
+    text_rect("2023-11-12 20:15:30");
     strcpy(app.guard_search, "77");
     frame();
     click("全选当前");
     click("删除选中 (1)");
     assert(app.store.guards.count == 1 && app.store.guards.items[0].uid == 81);
     click("清除搜索");
+    assert(!find_text("上舰时间"));
+    cui_set_viewport(ui, 1600, 1080, 1);
+    frame();
 }
 
 static void test_codes_and_template(void) {
