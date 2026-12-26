@@ -15,6 +15,7 @@
 #include <string.h>
 
 typedef struct {
+    int64_t sent_at_ms;
     char url[512];
     char method[16];
     char body[2048];
@@ -55,6 +56,7 @@ static bool mock_http_handler(const bm_http_req *req, bm_http_resp *resp, void *
     int idx = g_h.req_count;
     if (g_h.req_count < 64) {
         recorded_req *rec = &g_h.reqs[g_h.req_count++];
+        rec->sent_at_ms = g_h.now_ms;
         bm_strlcpy(rec->url, req->url ? req->url : "", sizeof rec->url);
         bm_strlcpy(rec->method, req->method ? req->method : "GET", sizeof rec->method);
         bm_strlcpy(rec->body, req->body ? req->body : "", sizeof rec->body);
@@ -155,6 +157,9 @@ static void test_gift_stream_pagination(void) {
 
     assert(bm_bili_get_received_guards_by_period(&login, "2026-08-01", "2026-08-31", &guards, &err));
     assert(g_h.req_count == 3);
+    assert(g_h.reqs[0].sent_at_ms == 0);
+    assert(g_h.reqs[1].sent_at_ms == 1000);
+    assert(g_h.reqs[2].sent_at_ms == 2000);
     assert(strstr(g_h.reqs[0].body, "page=0&") != NULL);
     assert(strstr(g_h.reqs[1].body, "page=1&") != NULL);
     assert(strstr(g_h.reqs[2].body, "page=2&") != NULL);
@@ -177,6 +182,9 @@ static void test_gift_stream_leap_months(void) {
     assert(bm_bili_get_received_guards_by_period(&login, "2023-12-31", "2024-03-01", &guards, &err));
     assert(guards.count == 0);
     assert(g_h.req_count == 4);
+    for (int i = 0; i < g_h.req_count; i++) {
+        assert(g_h.reqs[i].sent_at_ms == i * 1000);
+    }
     assert(strstr(g_h.reqs[0].body, "begin_date=20231231&end_date=20231231") != NULL);
     assert(strstr(g_h.reqs[1].body, "begin_date=20240101&end_date=20240131") != NULL);
     assert(strstr(g_h.reqs[2].body, "begin_date=20240201&end_date=20240229") != NULL);
@@ -195,6 +203,7 @@ static void test_gift_stream_single_day(void) {
 
     assert(bm_bili_get_received_guards_by_period(&login, "2026-10-06", "2026-10-06", &guards, &err));
     assert(g_h.req_count == 1);
+    assert(g_h.delay_count == 0);
     assert(strstr(g_h.reqs[0].body, "begin_date=20261006&end_date=20261006") != NULL);
 
     bm_guard_list_free(&guards);
