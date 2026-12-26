@@ -10,6 +10,7 @@
 #include <string.h>
 
 #define WBI_KEYS_CACHE_DURATION_MS (5 * 60 * 1000)
+#define GIFT_STREAM_PAGE_INTERVAL_MS 1000
 #define GIFT_STREAM_QUERY_TIMEOUT_MS (180 * 1000)
 #define GIFT_STREAM_UA "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 #define DEFAULT_BILI_UA "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
@@ -1204,11 +1205,15 @@ static bool get_received_guards_month(
     const char *csrf,
     const char *begin_date,
     const char *end_date,
+    bool first_month,
     bm_guard_list *out,
     bm_bili_err *err
 ) {
     int total_pages = 1;
     for (int page = 0; page < total_pages; page++) {
+        if (!first_month || page > 0) {
+            bm_sleep_ms(GIFT_STREAM_PAGE_INTERVAL_MS);
+        }
         cJSON *root = NULL;
         const cJSON *data = NULL;
         if (!get_received_gift_page(login, cookie, csrf, begin_date, end_date, page, &root, &data, err)) {
@@ -1300,7 +1305,8 @@ bool bm_bili_get_received_guards_by_period(
         snprintf(b_str, sizeof b_str, "%04d%02d%02d", cy, cm, cd);
         snprintf(e_str, sizeof e_str, "%04d%02d%02d", ry, rm, rd);
 
-        if (!get_received_guards_month(login, cookie, csrf, b_str, e_str, out, err)) {
+        bool first_month = cy == by && cm == bm;
+        if (!get_received_guards_month(login, cookie, csrf, b_str, e_str, first_month, out, err)) {
             bm_guard_list_clear(out);
             return false;
         }
